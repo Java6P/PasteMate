@@ -1,0 +1,9 @@
+PyQt5>=5.15.0
+pynput>=1.7.0
+pywin32>=300
+markdown>=3.4.0
+beautifulsoup4>=4.11.0
+pygments>=2.13.0
+pylatexenc>=2.10.0
+html5lib>=1.1
+lxml>=4.9.0
