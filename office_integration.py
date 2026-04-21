@@ -1,30 +1,34 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Office集成模块
-处理与Word、WPS、Excel的集成和内容粘贴
+Office集成模块 - 简化版
+使用剪贴板 + 模拟粘贴的方式，更加稳定可靠
 """
 
-import win32com.client
 import win32gui
 import win32con
+import win32clipboard
 import logging
 import time
 import re
-from bs4 import BeautifulSoup
+from io import StringIO
 
 
 class OfficeIntegration:
-    """Office集成类"""
+    """Office集成类 - 简化版"""
     
     def __init__(self):
         """初始化Office集成"""
-        self.word_app = None
-        self.excel_app = None
+        pass
         
     def paste_to_office(self, processed_content, window_type):
         """
         将处理后的内容粘贴到Office应用
+        
+        策略：
+        1. 处理内容，生成适合目标应用的格式
+        2. 将内容放到剪贴板
+        3. 发送 Ctrl+V 粘贴
         
         Args:
             processed_content: 处理后的内容字典
@@ -36,697 +40,559 @@ class OfficeIntegration:
         try:
             logging.info(f"Pasting to {window_type}")
             
-            if window_type in ['word', 'wps']:
-                return self._paste_to_word(processed_content, window_type)
-            elif window_type == 'excel':
-                return self._paste_to_excel(processed_content)
-            else:
-                logging.error(f"Unknown window type: {window_type}")
+            # 1. 准备粘贴数据
+            paste_data = self._prepare_paste_data(processed_content, window_type)
+            
+            if paste_data is None:
+                logging.error("Failed to prepare paste data")
                 return False
                 
-        except Exception as e:
-            logging.error(f"Error pasting to Office: {e}")
-            return False
+            # 2. 设置剪贴板
+            success = self._set_clipboard_data(paste_data)
             
-    def _paste_to_word(self, processed_content, window_type):
-        """
-        粘贴到Word或WPS
-        
-        Args:
-            processed_content: 处理后的内容
-            window_type: 'word' 或 'wps'
-            
-        Returns:
-            是否成功
-        """
-        try:
-            # 获取Word应用实例
-            word = self._get_word_instance(window_type)
-            
-            if word is None:
-                logging.error("Could not get Word instance")
+            if not success:
+                logging.error("Failed to set clipboard data")
                 return False
                 
-            # 获取当前选择范围
-            selection = word.Selection
+            # 3. 发送粘贴命令
+            time.sleep(0.05)
+            self._send_paste_keystroke()
             
-            # 处理特殊元素（表格、公式、代码块）
-            elements = processed_content.get('elements', [])
-            
-            if elements:
-                # 有特殊元素，需要逐个插入
-                return self._insert_elements_to_word(selection, processed_content, elements)
-            else:
-                # 没有特殊元素，直接粘贴HTML
-                return self._paste_html_to_word(selection, processed_content)
-                
-        except Exception as e:
-            logging.error(f"Error pasting to Word: {e}")
-            return False
-            
-    def _paste_to_excel(self, processed_content):
-        """
-        粘贴到Excel
-        
-        Args:
-            processed_content: 处理后的内容
-            
-        Returns:
-            是否成功
-        """
-        try:
-            # 获取Excel应用实例
-            excel = self._get_excel_instance()
-            
-            if excel is None:
-                logging.error("Could not get Excel instance")
-                return False
-                
-            # 获取当前选择范围
-            selection = excel.Selection
-            
-            # 处理元素
-            elements = processed_content.get('elements', [])
-            
-            # 检查是否有表格
-            table_elements = [e for e in elements if e['type'] == 'table']
-            
-            if table_elements:
-                # 有表格，特殊处理
-                return self._insert_table_to_excel(selection, table_elements[0])
-            else:
-                # 没有表格，使用剪贴板粘贴
-                return self._paste_to_excel_via_clipboard(processed_content)
-                
-        except Exception as e:
-            logging.error(f"Error pasting to Excel: {e}")
-            return False
-            
-    def _get_word_instance(self, window_type):
-        """
-        获取Word应用实例
-        
-        Args:
-            window_type: 'word' 或 'wps'
-            
-        Returns:
-            Word COM对象
-        """
-        try:
-            # 尝试获取已运行的实例
-            if window_type == 'wps':
-                # WPS使用不同的ProgID
-                try:
-                    return win32com.client.GetActiveObject("KWPS.Application")
-                except:
-                    try:
-                        return win32com.client.GetActiveObject("WPS.Application")
-                    except:
-                        pass
-            else:
-                # Microsoft Word
-                try:
-                    return win32com.client.GetActiveObject("Word.Application")
-                except:
-                    pass
-                    
-            # 如果找不到已运行的实例，尝试创建新实例
-            if window_type == 'wps':
-                try:
-                    return win32com.client.Dispatch("KWPS.Application")
-                except:
-                    try:
-                        return win32com.client.Dispatch("WPS.Application")
-                    except:
-                        return None
-            else:
-                try:
-                    return win32com.client.Dispatch("Word.Application")
-                except:
-                    return None
-                    
-        except Exception as e:
-            logging.error(f"Error getting Word instance: {e}")
-            return None
-            
-    def _get_excel_instance(self):
-        """
-        获取Excel应用实例
-        
-        Returns:
-            Excel COM对象
-        """
-        try:
-            # 尝试获取已运行的实例
-            try:
-                return win32com.client.GetActiveObject("Excel.Application")
-            except:
-                pass
-                
-            # 尝试创建新实例
-            try:
-                return win32com.client.Dispatch("Excel.Application")
-            except:
-                return None
-                
-        except Exception as e:
-            logging.error(f"Error getting Excel instance: {e}")
-            return None
-            
-    def _paste_html_to_word(self, selection, processed_content):
-        """
-        将HTML内容粘贴到Word
-        
-        Args:
-            selection: Word Selection对象
-            processed_content: 处理后的内容
-            
-        Returns:
-            是否成功
-        """
-        try:
-            html_content = processed_content.get('html')
-            text_content = processed_content.get('text', '')
-            
-            if html_content:
-                # 使用剪贴板粘贴HTML
-                # 这是最可靠的方法
-                
-                # 首先，确保Word可见
-                try:
-                    selection.Application.Visible = True
-                except:
-                    pass
-                    
-                # 模拟粘贴操作
-                # 由于Word的HTML粘贴比较复杂，我们使用剪贴板方式
-                
-                # 先将焦点设置到Word窗口
-                self._set_focus_to_word(selection)
-                
-                # 短暂等待
-                time.sleep(0.1)
-                
-                # 使用剪贴板管理器
-                from clipboard_manager import ClipboardManager
-                clipboard = ClipboardManager()
-                
-                # 准备粘贴数据
-                paste_data = {
-                    'text': text_content,
-                    'html': html_content
-                }
-                
-                # 设置到剪贴板
-                clipboard.set_clipboard_data(paste_data)
-                
-                # 发送Ctrl+V粘贴
-                self._send_paste_keystroke()
-                
-                return True
-            else:
-                # 只有文本
-                selection.TypeText(text_content)
-                return True
-                
-        except Exception as e:
-            logging.error(f"Error pasting HTML to Word: {e}")
-            # 尝试备用方法：直接粘贴文本
-            try:
-                selection.TypeText(processed_content.get('text', ''))
-                return True
-            except:
-                return False
-                
-    def _insert_elements_to_word(self, selection, processed_content, elements):
-        """
-        将特殊元素插入到Word
-        
-        Args:
-            selection: Word Selection对象
-            processed_content: 处理后的内容
-            elements: 特殊元素列表
-            
-        Returns:
-            是否成功
-        """
-        try:
-            text = processed_content.get('text', '')
-            
-            # 解析文本，找到占位符位置
-            # 占位符格式：[BLOCK_MATH_X], [CODE_BLOCK_X], [TABLE_X]
-            
-            # 按顺序处理元素
-            for i, element in enumerate(elements):
-                placeholder = None
-                
-                if element['type'] == 'formula':
-                    placeholder = f"[BLOCK_MATH_{i}]"
-                elif element['type'] == 'code':
-                    placeholder = f"[CODE_BLOCK_{i}]"
-                elif element['type'] == 'table':
-                    placeholder = f"[TABLE_{i}]"
-                    
-                if placeholder and placeholder in text:
-                    # 找到占位符位置
-                    parts = text.split(placeholder, 1)
-                    
-                    # 插入占位符前的文本
-                    if parts[0]:
-                        self._insert_text_to_word(selection, parts[0])
-                        
-                    # 插入特殊元素
-                    if element['type'] == 'formula':
-                        self._insert_formula_to_word(selection, element)
-                    elif element['type'] == 'code':
-                        self._insert_code_to_word(selection, element)
-                    elif element['type'] == 'table':
-                        self._insert_table_to_word(selection, element)
-                        
-                    # 更新剩余文本
-                    text = parts[1] if len(parts) > 1 else ''
-                    
-            # 插入剩余文本
-            if text:
-                self._insert_text_to_word(selection, text)
-                
+            logging.info("Paste operation completed")
             return True
             
         except Exception as e:
-            logging.error(f"Error inserting elements to Word: {e}")
+            logging.error(f"Error pasting to Office: {e}")
+            import traceback
+            traceback.print_exc()
             return False
             
-    def _insert_text_to_word(self, selection, text):
+    def _prepare_paste_data(self, processed_content, window_type):
         """
-        插入文本到Word，特殊处理[1]等引用
+        准备粘贴数据
         
         Args:
-            selection: Word Selection对象
-            text: 文本内容
+            processed_content: 处理后的内容
+            window_type: 窗口类型
+            
+        Returns:
+            粘贴数据字典
         """
         try:
-            # 处理[1]这类引用，防止变成脚注
-            # Word会自动将[1]转换为脚注引用，我们需要防止这种情况
+            text = processed_content.get('text', '')
+            html = processed_content.get('html')
+            elements = processed_content.get('elements', [])
             
-            # 方法：将文本拆分成普通部分和引用部分
-            pattern = re.compile(r'(\[\d+\])')
-            parts = pattern.split(text)
+            # 如果有特殊元素，需要特殊处理
+            if elements:
+                return self._prepare_data_with_elements(text, elements, window_type)
             
-            for part in parts:
-                if pattern.match(part):
-                    # 这是一个引用，如[1]
-                    # 使用特殊方式插入，防止自动格式化
-                    # 先关闭自动更正，插入后再恢复
+            # 没有特殊元素，准备普通HTML
+            paste_data = {
+                'text': text
+            }
+            
+            if html:
+                # 格式化HTML以适应目标应用
+                if window_type in ['word', 'wps']:
+                    formatted_html = self._format_html_for_word(html)
+                else:  # excel
+                    formatted_html = self._format_html_for_excel(html)
                     
-                    try:
-                        # 保存当前自动更正设置
-                        auto_correct = selection.Application.AutoCorrect
-                        old_replace_text = auto_correct.ReplaceText
-                        
-                        # 暂时关闭自动更正
-                        auto_correct.ReplaceText = False
-                        
-                        # 插入文本
-                        selection.TypeText(part)
-                        
-                        # 恢复设置
-                        auto_correct.ReplaceText = old_replace_text
-                        
-                    except:
-                        # 如果失败，直接插入
-                        selection.TypeText(part)
-                else:
-                    # 普通文本
-                    selection.TypeText(part)
-                    
+                paste_data['html'] = formatted_html
+                
+            return paste_data
+            
         except Exception as e:
-            logging.error(f"Error inserting text to Word: {e}")
-            # 备用方法：直接插入
-            selection.TypeText(text)
+            logging.error(f"Error preparing paste data: {e}")
+            return {'text': text}
             
-    def _insert_formula_to_word(self, selection, element):
+    def _prepare_data_with_elements(self, text, elements, window_type):
         """
-        插入公式到Word（可编辑对象）
+        准备包含特殊元素（表格、公式、代码块）的数据
+        
+        策略：
+        - 对于Word/WPS：尝试生成包含所有元素的HTML
+        - 对于Excel：特殊处理表格
         
         Args:
-            selection: Word Selection对象
-            element: 公式元素
+            text: 原始文本
+            elements: 特殊元素列表
+            window_type: 窗口类型
+            
+        Returns:
+            粘贴数据字典
         """
         try:
-            latex_content = element['content']
-            is_inline = element.get('inline', False)
+            # 处理占位符，生成完整的HTML
+            processed_html = self._build_html_with_elements(text, elements, window_type)
             
-            # 方法1：使用OMML（Office Math Markup Language）
-            # Word 2007+支持OMML格式的公式
+            return {
+                'text': text,
+                'html': processed_html
+            }
             
-            # 尝试将LaTeX转换为OMML
-            # 这里使用简单的方法：使用Word的内置公式编辑器
+        except Exception as e:
+            logging.error(f"Error preparing data with elements: {e}")
+            return {'text': text}
             
-            # 方法：使用剪贴板粘贴MathML
-            # 或者使用Word的OMath对象
+    def _build_html_with_elements(self, text, elements, window_type):
+        """
+        构建包含特殊元素的HTML
+        
+        Args:
+            text: 文本（包含占位符）
+            elements: 元素列表
+            window_type: 窗口类型
+            
+        Returns:
+            HTML字符串
+        """
+        try:
+            # 首先处理剩余的Markdown
+            import markdown
+            from pygments import highlight
+            from pygments.lexers import get_lexer_by_name
+            from pygments.formatters import HtmlFormatter
+            
+            # 替换占位符
+            html_content = text
+            
+            for i, element in enumerate(elements):
+                placeholder = None
+                replacement = None
+                
+                if element['type'] == 'formula':
+                    placeholder = f"[BLOCK_MATH_{i}]"
+                    # 公式转换为Word兼容的格式
+                    # Word 2019+ 支持粘贴LaTeX公式
+                    latex = element['content']
+                    # 使用HTML包装公式
+                    replacement = self._format_formula_html(latex, element.get('inline', False))
+                    
+                elif element['type'] == 'code':
+                    placeholder = f"[CODE_BLOCK_{i}]"
+                    # 代码块HTML（已有高亮）
+                    if 'html' in element:
+                        replacement = element['html']
+                    else:
+                        # 重新生成高亮HTML
+                        code = element['content']
+                        language = element.get('language', 'text')
+                        replacement = self._highlight_code_to_html(code, language)
+                        
+                elif element['type'] == 'table':
+                    placeholder = f"[TABLE_{i}]"
+                    # 表格HTML
+                    table_data = element['content']
+                    replacement = self._format_table_html(table_data)
+                    
+                if placeholder and replacement:
+                    html_content = html_content.replace(placeholder, replacement)
+                    
+            # 将剩余的Markdown转换为HTML
+            html_content = markdown.markdown(
+                html_content,
+                extensions=['extra', 'tables', 'codehilite']
+            )
+            
+            # 包装为完整HTML
+            if window_type in ['word', 'wps']:
+                return self._format_html_for_word(html_content)
+            else:
+                return self._format_html_for_excel(html_content)
+                
+        except Exception as e:
+            logging.error(f"Error building HTML with elements: {e}")
+            return text
+            
+    def _format_formula_html(self, latex_content, is_inline):
+        """
+        格式化公式HTML
+        
+        Args:
+            latex_content: LaTeX内容
+            is_inline: 是否行内公式
+            
+        Returns:
+            HTML字符串
+        """
+        try:
+            # Word 2019+ 和 Office 365 支持直接粘贴LaTeX
+            # 我们使用特殊的HTML格式来标记公式
+            
+            if is_inline:
+                # 行内公式
+                return f'<span class="math" style="font-family: Cambria Math, serif;">${latex_content}$</span>'
+            else:
+                # 块级公式
+                return f'''<div style="text-align: center; margin: 10px 0; padding: 5px;">
+    <span style="font-family: Cambria Math, serif; font-size: 12pt;">$${latex_content}$$</span>
+</div>'''
+                
+        except Exception as e:
+            logging.error(f"Error formatting formula HTML: {e}")
+            return f"${latex_content}$"
+            
+    def _highlight_code_to_html(self, code, language):
+        """
+        将代码高亮为HTML
+        
+        Args:
+            code: 代码内容
+            language: 编程语言
+            
+        Returns:
+            HTML字符串
+        """
+        try:
+            from pygments import highlight
+            from pygments.lexers import get_lexer_by_name
+            from pygments.formatters import HtmlFormatter
             
             try:
-                # 尝试使用OMath对象
-                # 首先，需要构建一个简单的MathML或使用Word的方程编辑器
+                lexer = get_lexer_by_name(language, stripall=True)
+            except:
+                from pygments.lexers import TextLexer
+                lexer = TextLexer()
                 
-                # 简单方法：使用Word的"插入方程"功能
-                # 我们可以发送快捷键Alt+=，然后输入LaTeX
-                
-                # 另一种方法：使用剪贴板粘贴
-                # Word支持从剪贴板粘贴LaTeX公式
-                
-                # 这里使用剪贴板方法，更加可靠
-                
-                from clipboard_manager import ClipboardManager
-                clipboard = ClipboardManager()
-                
-                # 准备公式数据
-                # Word支持粘贴LaTeX公式
-                # 我们需要确保格式正确
-                
-                # 插入换行（如果是块级公式）
-                if not is_inline:
-                    selection.TypeParagraph()
-                    
-                # 使用剪贴板粘贴LaTeX
-                # Word 2019+和Office 365支持直接粘贴LaTeX
-                paste_data = {
-                    'text': latex_content
-                }
-                clipboard.set_clipboard_data(paste_data)
-                
-                # 发送粘贴命令
-                self._send_paste_keystroke()
-                
-                # 等待粘贴完成
-                time.sleep(0.2)
-                
-                # 尝试将粘贴的文本转换为公式
-                # Word中可以使用快捷键Ctrl+=或Alt+=
-                # 或者通过OMath对象
-                
-                try:
-                    # 尝试使用OMathBuildUp
-                    # 这会将线性格式转换为专业格式
-                    omaths = selection.OMaths
-                    if omaths.Count > 0:
-                        for omath in omaths:
-                            omath.BuildUp()
-                except:
-                    pass
-                    
-                # 插入换行（如果是块级公式）
-                if not is_inline:
-                    selection.TypeParagraph()
-                    
-            except Exception as e:
-                logging.error(f"Error inserting formula with clipboard: {e}")
-                # 备用方法：直接插入LaTeX文本
-                if not is_inline:
-                    selection.TypeParagraph()
-                selection.TypeText(f"${latex_content}$")
-                if not is_inline:
-                    selection.TypeParagraph()
-                    
-        except Exception as e:
-            logging.error(f"Error inserting formula to Word: {e}")
-            # 最后的备用方法：直接插入文本
-            selection.TypeText(f"${element['content']}$")
+            formatter = HtmlFormatter(
+                style='default',
+                noclasses=True,
+                prestyles='font-family: Consolas, Monaco, monospace; font-size: 10pt; line-height: 1.4; background-color: #fafafa; border: 1px solid #e0e0e0; padding: 10px; margin: 10px 0;'
+            )
             
-    def _insert_code_to_word(self, selection, element):
-        """
-        插入代码块到Word（保留高亮）
-        
-        Args:
-            selection: Word Selection对象
-            element: 代码元素
-        """
-        try:
-            code_content = element['content']
-            language = element.get('language', 'text')
-            html_content = element.get('html')
-            
-            # 插入换行
-            selection.TypeParagraph()
-            
-            if html_content:
-                # 使用HTML格式粘贴，保留高亮
-                from clipboard_manager import ClipboardManager
-                clipboard = ClipboardManager()
-                
-                paste_data = {
-                    'text': code_content,
-                    'html': html_content
-                }
-                
-                clipboard.set_clipboard_data(paste_data)
-                self._send_paste_keystroke()
-            else:
-                # 没有HTML，使用等宽字体
-                # 设置字体为Consolas
-                try:
-                    selection.Font.Name = "Consolas"
-                    selection.Font.Size = 10
-                except:
-                    pass
-                    
-                # 插入代码
-                lines = code_content.split('\n')
-                for i, line in enumerate(lines):
-                    selection.TypeText(line)
-                    if i < len(lines) - 1:
-                        selection.TypeParagraph()
-                        
-                # 恢复默认字体
-                try:
-                    selection.Font.Name = "+Body"
-                    selection.Font.Size = 11
-                except:
-                    pass
-                    
-            # 插入换行
-            selection.TypeParagraph()
+            return highlight(code, lexer, formatter)
             
         except Exception as e:
-            logging.error(f"Error inserting code to Word: {e}")
-            # 备用方法：直接插入文本
-            selection.TypeText(element['content'])
+            logging.error(f"Error highlighting code: {e}")
+            return f'<pre style="font-family: Consolas, monospace;"><code>{code}</code></pre>'
             
-    def _insert_table_to_word(self, selection, element):
+    def _format_table_html(self, table_data):
         """
-        插入表格到Word
+        格式化表格HTML
         
         Args:
-            selection: Word Selection对象
-            element: 表格元素
+            table_data: 表格数据字典
+            
+        Returns:
+            HTML字符串
         """
         try:
-            table_data = element['content']
             headers = table_data.get('headers', [])
             rows = table_data.get('rows', [])
             alignments = table_data.get('alignments', [])
             
-            # 插入换行
-            selection.TypeParagraph()
-            
-            # 计算行列数
-            num_cols = len(headers)
-            num_rows = len(rows) + 1  # 表头 + 数据行
-            
-            # 创建表格
-            table = selection.Tables.Add(selection.Range, num_rows, num_cols)
-            
-            # 设置表格样式
-            try:
-                table.Style = "网格型"
-            except:
-                try:
-                    table.Style = "Table Grid"
-                except:
-                    pass
-                    
-            # 填充表头
-            for col_idx, header in enumerate(headers):
-                cell = table.Cell(1, col_idx + 1)
-                cell.Range.Text = header
+            if not headers:
+                return ''
                 
-                # 设置表头格式
-                try:
-                    cell.Range.Bold = True
-                    cell.Shading.BackgroundPatternColor = 15987699  # 浅灰色
-                except:
-                    pass
-                    
-            # 填充数据行
-            for row_idx, row_data in enumerate(rows):
-                for col_idx, cell_data in enumerate(row_data):
-                    if col_idx < num_cols:
-                        cell = table.Cell(row_idx + 2, col_idx + 1)
-                        cell.Range.Text = cell_data
-                        
-            # 设置对齐方式
-            for col_idx, alignment in enumerate(alignments):
-                if col_idx < num_cols:
-                    try:
-                        if alignment == 'center':
-                            table.Columns(col_idx + 1).Select()
-                            selection.ParagraphFormat.Alignment = 1  # wdAlignParagraphCenter
-                        elif alignment == 'right':
-                            table.Columns(col_idx + 1).Select()
-                            selection.ParagraphFormat.Alignment = 2  # wdAlignParagraphRight
-                    except:
-                        pass
-                        
-            # 移动到表格下方
-            table.Range.Select()
-            selection.Collapse(0)  # wdCollapseEnd
-            selection.TypeParagraph()
+            # 构建HTML表格
+            html_parts = ['<table style="border-collapse: collapse; width: 100%; margin: 10px 0;">']
+            
+            # 表头
+            html_parts.append('<thead><tr>')
+            for i, header in enumerate(headers):
+                align = self._get_alignment_style(alignments[i] if i < len(alignments) else 'left')
+                html_parts.append(f'<th style="border: 1px solid #ccc; padding: 8px; {align} background-color: #f0f0f0; font-weight: bold;">{header}</th>')
+            html_parts.append('</tr></thead>')
+            
+            # 表体
+            html_parts.append('<tbody>')
+            for row in rows:
+                html_parts.append('<tr>')
+                for i, cell in enumerate(row):
+                    align = self._get_alignment_style(alignments[i] if i < len(alignments) else 'left')
+                    html_parts.append(f'<td style="border: 1px solid #ccc; padding: 8px; {align}">{cell}</td>')
+                html_parts.append('</tr>')
+            html_parts.append('</tbody>')
+            
+            html_parts.append('</table>')
+            
+            return ''.join(html_parts)
             
         except Exception as e:
-            logging.error(f"Error inserting table to Word: {e}")
-            # 备用方法：插入文本表格
-            self._insert_text_table(selection, element)
+            logging.error(f"Error formatting table HTML: {e}")
+            return ''
             
-    def _insert_text_table(self, selection, element):
+    def _get_alignment_style(self, alignment):
         """
-        插入文本格式的表格（备用方法）
+        获取对齐样式
         
         Args:
-            selection: Word Selection对象
-            element: 表格元素
-        """
-        table_data = element['content']
-        headers = table_data.get('headers', [])
-        rows = table_data.get('rows', [])
-        
-        # 简单的文本表格
-        lines = []
-        lines.append(' | '.join(headers))
-        lines.append('-|-'.join(['-' * len(h) for h in headers]))
-        for row in rows:
-            lines.append(' | '.join(row))
+            alignment: 对齐方式 ('left', 'center', 'right')
             
-        selection.TypeText('\n'.join(lines))
-        selection.TypeParagraph()
-        
-    def _insert_table_to_excel(self, selection, element):
+        Returns:
+            CSS样式字符串
         """
-        插入表格到Excel
+        if alignment == 'center':
+            return 'text-align: center;'
+        elif alignment == 'right':
+            return 'text-align: right;'
+        else:
+            return 'text-align: left;'
+            
+    def _format_html_for_word(self, html_content):
+        """
+        为Word格式化HTML
         
         Args:
-            selection: Excel Selection对象
-            element: 表格元素
+            html_content: HTML内容
+            
+        Returns:
+            格式化后的HTML
+        """
+        # Word友好的HTML格式
+        formatted = f'''<!DOCTYPE html>
+<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+<style>
+body {{
+    font-family: 'Microsoft YaHei', 'SimSun', Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.5;
+}}
+p {{
+    margin: 0 0 10pt 0;
+}}
+h1, h2, h3, h4, h5, h6 {{
+    margin: 12pt 0 6pt 0;
+    font-weight: bold;
+}}
+h1 {{ font-size: 16pt; }}
+h2 {{ font-size: 14pt; }}
+h3 {{ font-size: 12pt; }}
+ul, ol {{
+    margin: 5pt 0 5pt 20pt;
+    padding: 0;
+}}
+li {{
+    margin: 3pt 0;
+}}
+code {{
+    font-family: Consolas, Monaco, monospace;
+    background-color: #f5f5f5;
+    padding: 2px 4px;
+}}
+</style>
+</head>
+<body>
+{html_content}
+</body>
+</html>'''
+        
+        return formatted
+        
+    def _format_html_for_excel(self, html_content):
+        """
+        为Excel格式化HTML
+        
+        Args:
+            html_content: HTML内容
+            
+        Returns:
+            格式化后的HTML
+        """
+        # Excel对HTML的支持更简单
+        formatted = f'''<html>
+<head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+</head>
+<body>
+{html_content}
+</body>
+</html>'''
+        
+        return formatted
+        
+    def _set_clipboard_data(self, paste_data):
+        """
+        设置剪贴板数据
+        
+        Args:
+            paste_data: 粘贴数据字典
             
         Returns:
             是否成功
         """
         try:
-            table_data = element['content']
-            headers = table_data.get('headers', [])
-            rows = table_data.get('rows', [])
+            # 打开剪贴板
+            win32clipboard.OpenClipboard(0)
             
-            # 获取起始单元格
-            start_row = selection.Row
-            start_col = selection.Column
+            # 清空剪贴板
+            win32clipboard.EmptyClipboard()
             
-            # 获取工作表
-            worksheet = selection.Worksheet
-            
-            # 填充表头
-            for col_idx, header in enumerate(headers):
-                cell = worksheet.Cells(start_row, start_col + col_idx)
-                cell.Value = header
+            # 设置Unicode文本（必须有）
+            text = paste_data.get('text', '')
+            if text:
+                win32clipboard.SetClipboardData(win32con.CF_UNICODETEXT, text)
                 
-                # 设置表头格式
+            # 设置HTML（如果有）
+            html = paste_data.get('html')
+            if html:
                 try:
-                    cell.Font.Bold = True
-                    cell.Interior.Color = 15987699  # 浅灰色
-                except:
-                    pass
+                    # 注册HTML格式
+                    cf_html = win32clipboard.RegisterClipboardFormat("HTML Format")
                     
-            # 填充数据行
-            for row_idx, row_data in enumerate(rows):
-                for col_idx, cell_data in enumerate(row_data):
-                    cell = worksheet.Cells(start_row + 1 + row_idx, start_col + col_idx)
-                    cell.Value = cell_data
+                    # 构建Windows剪贴板HTML格式
+                    html_clipboard = self._build_windows_html_clipboard(html)
                     
-            # 自动调整列宽
+                    # 设置HTML格式
+                    win32clipboard.SetClipboardData(cf_html, html_clipboard)
+                    
+                except Exception as e:
+                    logging.error(f"Error setting HTML to clipboard: {e}")
+                    
+            # 关闭剪贴板
+            win32clipboard.CloseClipboard()
+            
+            logging.info("Clipboard data set successfully")
+            return True
+            
+        except Exception as e:
+            logging.error(f"Error setting clipboard: {e}")
             try:
-                end_col = start_col + len(headers) - 1
-                worksheet.Range(
-                    worksheet.Cells(start_row, start_col),
-                    worksheet.Cells(start_row + len(rows), end_col)
-                ).Columns.AutoFit()
+                win32clipboard.CloseClipboard()
             except:
                 pass
-                
-            return True
-            
-        except Exception as e:
-            logging.error(f"Error inserting table to Excel: {e}")
             return False
             
-    def _paste_to_excel_via_clipboard(self, processed_content):
+    def _build_windows_html_clipboard(self, html_content):
         """
-        通过剪贴板粘贴到Excel
+        构建Windows剪贴板HTML格式
+        
+        Windows剪贴板HTML格式说明：
+        https://docs.microsoft.com/en-us/windows/win32/dataxchg/html-clipboard-format
+        
+        格式：
+        Version:1.0
+        StartHTML:0000000105
+        EndHTML:0000000134
+        StartFragment:0000000105
+        EndFragment:0000000134
+        <html>...
         
         Args:
-            processed_content: 处理后的内容
+            html_content: HTML内容
             
         Returns:
-            是否成功
+            Windows剪贴板格式的HTML字节
         """
         try:
-            from clipboard_manager import ClipboardManager
-            clipboard = ClipboardManager()
+            # 构建带有必要标记的HTML
+            # 添加片段标记
+            fragment_start = "<!--StartFragment-->"
+            fragment_end = "<!--EndFragment-->"
             
-            text_content = processed_content.get('text', '')
-            html_content = processed_content.get('html')
+            # 确保HTML中有body标签
+            if '<body' not in html_content.lower():
+                html_content = f'<html><body>{fragment_start}{html_content}{fragment_end}</body></html>'
+            else:
+                # 插入片段标记到body中
+                import re
+                # 查找<body>标签位置
+                body_match = re.search(r'<body[^>]*>', html_content, re.IGNORECASE)
+                if body_match:
+                    body_end = body_match.end()
+                    html_content = html_content[:body_end] + fragment_start + html_content[body_end:]
+                    
+                # 查找</body>标签位置
+                body_close_match = re.search(r'</body>', html_content, re.IGNORECASE)
+                if body_close_match:
+                    body_close_start = body_close_match.start()
+                    html_content = html_content[:body_close_start] + fragment_end + html_content[body_close_start:]
+                    
+            # 构建头部
+            # 我们需要计算偏移量，所以先构建完整内容
+            # 使用占位符，稍后替换
             
-            paste_data = {
-                'text': text_content
-            }
+            # 简化版本：不使用精确的偏移量（许多应用程序可以接受）
+            # 但为了兼容性，我们应该计算正确的偏移量
             
-            if html_content:
-                paste_data['html'] = html_content
+            # 构建完整的HTML内容
+            full_content = html_content.encode('utf-8')
+            
+            # 构建Windows剪贴板格式
+            # 格式：
+            # Version:1.0\r\n
+            # StartHTML:XXXXXXXX\r\n
+            # EndHTML:XXXXXXXX\r\n
+            # StartFragment:XXXXXXXX\r\n
+            # EndFragment:XXXXXXXX\r\n
+            # <html>...
+            
+            # 首先，确定各个位置
+            # 这是一个简化的方法
+            
+            # 找到片段标记
+            full_str = full_content.decode('utf-8', errors='ignore')
+            
+            start_frag_idx = full_str.find(fragment_start)
+            end_frag_idx = full_str.find(fragment_end)
+            
+            # 计算头部大小
+            # 我们使用固定格式的头部，其中占位符为99999999
+            header_template = """Version:1.0
+StartHTML:0000000000
+EndHTML:0000000000
+StartFragment:0000000000
+EndFragment:0000000000
+"""
+            
+            # 计算头部长度（注意换行符）
+            # 在Windows中，换行符是\r\n，但在字符串中可能是\n
+            # 为了准确，我们需要计算实际的字节数
+            
+            # 先计算模板的长度
+            header_len = len(header_template.encode('utf-8'))
+            
+            # 计算实际偏移量
+            start_html = header_len
+            end_html = header_len + len(full_content)
+            
+            # 计算片段偏移（相对于整个内容）
+            if start_frag_idx != -1:
+                start_fragment = header_len + start_frag_idx + len(fragment_start)
+            else:
+                start_fragment = header_len
                 
-            clipboard.set_clipboard_data(paste_data)
+            if end_frag_idx != -1:
+                end_fragment = header_len + end_frag_idx
+            else:
+                end_fragment = end_html
+                
+            # 格式化数字为9位，补零
+            def format_num(n):
+                return f"{n:010d}"
+                
+            # 构建最终头部
+            header = f"""Version:1.0
+StartHTML:{format_num(start_html)}
+EndHTML:{format_num(end_html)}
+StartFragment:{format_num(start_fragment)}
+EndFragment:{format_num(end_fragment)}
+"""
             
-            # 发送粘贴命令
-            self._send_paste_keystroke()
+            # 组合头部和内容
+            result = (header + full_str).encode('utf-8')
             
-            return True
-            
-        except Exception as e:
-            logging.error(f"Error pasting to Excel via clipboard: {e}")
-            return False
-            
-    def _set_focus_to_word(self, selection):
-        """
-        设置焦点到Word窗口
-        
-        Args:
-            selection: Word Selection对象
-        """
-        try:
-            # 获取Word窗口句柄
-            word_app = selection.Application
-            hwnd = word_app.ActiveWindow.Hwnd
-            
-            # 显示窗口并设置前台
-            win32gui.ShowWindow(hwnd, win32con.SW_RESTORE)
-            win32gui.SetForegroundWindow(hwnd)
+            return result
             
         except Exception as e:
-            logging.error(f"Error setting focus to Word: {e}")
+            logging.error(f"Error building Windows HTML clipboard: {e}")
+            # 备用：返回原始HTML
+            return html_content.encode('utf-8')
             
     def _send_paste_keystroke(self):
         """发送Ctrl+V粘贴命令"""
         try:
-            # 使用win32api模拟按键
             import win32api
             import win32con
             
+            # 等待一小段时间，确保剪贴板内容已就绪
+            time.sleep(0.05)
+            
+            # 方法1：使用keybd_event（模拟按键）
             # 按下Ctrl
             win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
             time.sleep(0.05)
@@ -742,7 +608,7 @@ class OfficeIntegration:
             # 释放Ctrl
             win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
             
-            logging.debug("Sent Ctrl+V keystroke")
+            logging.info("Sent Ctrl+V keystroke")
             
         except Exception as e:
             logging.error(f"Error sending paste keystroke: {e}")
