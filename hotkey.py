@@ -121,8 +121,8 @@ class HotkeyManager:
                     0, 0, wc.hInstance, None
                 )
                 
-                # 注册快捷键
-                success = win32api.RegisterHotKey(
+                # 注册快捷键 - 注意：RegisterHotKey 在 win32gui 模块中
+                success = win32gui.RegisterHotKey(
                     self.hwnd,
                     self.hotkey_id,
                     modifiers | win32con.MOD_NOREPEAT,  # 防止重复触发
@@ -155,7 +155,7 @@ class HotkeyManager:
                 # 清理
                 try:
                     if self.hwnd:
-                        win32api.UnregisterHotKey(self.hwnd, self.hotkey_id)
+                        win32gui.UnregisterHotKey(self.hwnd, self.hotkey_id)
                         win32gui.DestroyWindow(self.hwnd)
                 except:
                     pass
