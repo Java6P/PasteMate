@@ -2,15 +2,119 @@
 # -*- coding: utf-8 -*-
 """
 全局快捷键管理器
-使用Windows API (RegisterHotKey) 实现更稳定的全局快捷键监听
+使用 ctypes 直接调用 Windows API，确保可靠性
 """
 
-import win32api
-import win32con
-import win32gui
+import ctypes
+from ctypes import wintypes
 import logging
 from threading import Thread
 from PyQt5.QtCore import QObject, pyqtSignal
+
+
+# Windows API 常量
+WM_HOTKEY = 0x0312
+MOD_ALT = 0x0001
+MOD_CONTROL = 0x0002
+MOD_SHIFT = 0x0004
+MOD_WIN = 0x0008
+MOD_NOREPEAT = 0x4000
+
+# 虚拟键码
+VK_BACK = 0x08
+VK_TAB = 0x09
+VK_RETURN = 0x0D
+VK_SHIFT = 0x10
+VK_CONTROL = 0x11
+VK_MENU = 0x12
+VK_PAUSE = 0x13
+VK_CAPITAL = 0x14
+VK_ESCAPE = 0x1B
+VK_SPACE = 0x20
+VK_PRIOR = 0x21
+VK_NEXT = 0x22
+VK_END = 0x23
+VK_HOME = 0x24
+VK_LEFT = 0x25
+VK_UP = 0x26
+VK_RIGHT = 0x27
+VK_DOWN = 0x28
+VK_SNAPSHOT = 0x2C
+VK_INSERT = 0x2D
+VK_DELETE = 0x2E
+VK_F1 = 0x70
+VK_F2 = 0x71
+VK_F3 = 0x72
+VK_F4 = 0x73
+VK_F5 = 0x74
+VK_F6 = 0x75
+VK_F7 = 0x76
+VK_F8 = 0x77
+VK_F9 = 0x78
+VK_F10 = 0x79
+VK_F11 = 0x7A
+VK_F12 = 0x7B
+VK_NUMLOCK = 0x90
+VK_SCROLL = 0x91
+VK_LWIN = 0x5B
+VK_RWIN = 0x5C
+
+
+# 定义 Windows API 函数
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+# 函数原型
+user32.RegisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int, wintypes.UINT, wintypes.UINT]
+user32.RegisterHotKey.restype = wintypes.BOOL
+
+user32.UnregisterHotKey.argtypes = [wintypes.HWND, ctypes.c_int]
+user32.UnregisterHotKey.restype = wintypes.BOOL
+
+user32.GetMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT]
+user32.GetMessageW.restype = wintypes.BOOL
+
+user32.TranslateMessage.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.TranslateMessage.restype = wintypes.BOOL
+
+user32.DispatchMessageW.argtypes = [ctypes.POINTER(wintypes.MSG)]
+user32.DispatchMessageW.restype = wintypes.LPARAM
+
+user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
+user32.PeekMessageW.restype = wintypes.BOOL
+
+user32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+user32.GetModuleHandleW.restype = wintypes.HMODULE
+
+# WNDCLASS 结构
+class WNDCLASSW(ctypes.Structure):
+    _fields_ = [
+        ("style", wintypes.UINT),
+        ("lpfnWndProc", ctypes.CFUNCTYPE(wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)),
+        ("cbClsExtra", ctypes.c_int),
+        ("cbWndExtra", ctypes.c_int),
+        ("hInstance", wintypes.HINSTANCE),
+        ("hIcon", wintypes.HICON),
+        ("hCursor", wintypes.HCURSOR),
+        ("hbrBackground", wintypes.HBRUSH),
+        ("lpszMenuName", wintypes.LPCWSTR),
+        ("lpszClassName", wintypes.LPCWSTR),
+    ]
+
+user32.RegisterClassW.argtypes = [ctypes.POINTER(WNDCLASSW)]
+user32.RegisterClassW.restype = wintypes.ATOM
+
+user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.HWND, wintypes.HMENU, wintypes.HINSTANCE, wintypes.LPVOID
+]
+user32.CreateWindowExW.restype = wintypes.HWND
+
+user32.DestroyWindow.argtypes = [wintypes.HWND]
+user32.DestroyWindow.restype = wintypes.BOOL
+
+PM_REMOVE = 0x0001
 
 
 class HotkeySignals(QObject):
@@ -21,24 +125,57 @@ class HotkeySignals(QObject):
 class HotkeyManager:
     """全局快捷键管理器类"""
     
-    # 虚拟键码映射
-    VK_MAP = {
-        'ctrl': win32con.VK_CONTROL,
-        'control': win32con.VK_CONTROL,
-        'alt': win32con.VK_MENU,
-        'shift': win32con.VK_SHIFT,
-        'win': win32con.VK_LWIN,
-        'windows': win32con.VK_LWIN,
+    # 修饰键映射
+    MODIFIER_MAP = {
+        'ctrl': MOD_CONTROL,
+        'control': MOD_CONTROL,
+        'alt': MOD_ALT,
+        'shift': MOD_SHIFT,
+        'win': MOD_WIN,
+        'windows': MOD_WIN,
     }
     
-    # 修饰键标志
-    MODIFIER_MAP = {
-        'ctrl': win32con.MOD_CONTROL,
-        'control': win32con.MOD_CONTROL,
-        'alt': win32con.MOD_ALT,
-        'shift': win32con.MOD_SHIFT,
-        'win': win32con.MOD_WIN,
-        'windows': win32con.MOD_WIN,
+    # 特殊键虚拟键码映射
+    SPECIAL_KEYS = {
+        'backspace': VK_BACK,
+        'tab': VK_TAB,
+        'enter': VK_RETURN,
+        'return': VK_RETURN,
+        'shift': VK_SHIFT,
+        'ctrl': VK_CONTROL,
+        'control': VK_CONTROL,
+        'alt': VK_MENU,
+        'pause': VK_PAUSE,
+        'capslock': VK_CAPITAL,
+        'escape': VK_ESCAPE,
+        'esc': VK_ESCAPE,
+        'space': VK_SPACE,
+        'pageup': VK_PRIOR,
+        'pagedown': VK_NEXT,
+        'end': VK_END,
+        'home': VK_HOME,
+        'left': VK_LEFT,
+        'up': VK_UP,
+        'right': VK_RIGHT,
+        'down': VK_DOWN,
+        'printscreen': VK_SNAPSHOT,
+        'insert': VK_INSERT,
+        'delete': VK_DELETE,
+        'del': VK_DELETE,
+        'f1': VK_F1,
+        'f2': VK_F2,
+        'f3': VK_F3,
+        'f4': VK_F4,
+        'f5': VK_F5,
+        'f6': VK_F6,
+        'f7': VK_F7,
+        'f8': VK_F8,
+        'f9': VK_F9,
+        'f10': VK_F10,
+        'f11': VK_F11,
+        'f12': VK_F12,
+        'numlock': VK_NUMLOCK,
+        'scrolllock': VK_SCROLL,
     }
     
     def __init__(self, app):
@@ -74,7 +211,7 @@ class HotkeyManager:
                 
             logging.info(f"Registering hotkey: {self.hotkey} (modifiers={modifiers}, vk={vk})")
             
-            # 使用更可靠的方法：在单独的消息循环中监听
+            # 启动监听线程
             self._start_listener_thread(modifiers, vk)
             
             self.is_listening = True
@@ -93,57 +230,96 @@ class HotkeyManager:
             modifiers: 修饰键标志
             vk: 虚拟键码
         """
+        self._modifiers = modifiers
+        self._vk = vk
+        
         def listener_loop():
             """消息循环函数"""
             try:
-                # 创建一个隐藏窗口用于接收消息
-                wc = win32gui.WNDCLASS()
-                wc.hInstance = win32api.GetModuleHandle(None)
-                wc.lpszClassName = f"PasteMateHotkeyListener_{id(self)}"
+                # 获取模块句柄
+                hInstance = user32.GetModuleHandleW(None)
                 
+                # 定义窗口过程
                 def wndproc(hwnd, msg, wparam, lparam):
-                    if msg == win32con.WM_HOTKEY:
+                    if msg == WM_HOTKEY:
                         if wparam == self.hotkey_id:
-                            # 快捷键被触发，发送信号
+                            # 快捷键被触发
+                            logging.info("Hotkey detected in message loop")
                             self.signals.hotkey_pressed.emit()
-                    return win32gui.DefWindowProc(hwnd, msg, wparam, lparam)
+                    return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
                 
-                wc.lpfnWndProc = wndproc
+                # 创建 WNDCLASS
+                wc = WNDCLASSW()
+                wc.style = 0
+                wc.lpfnWndProc = ctypes.CFUNCTYPE(
+                    wintypes.LPARAM, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM
+                )(wndproc)
+                wc.cbClsExtra = 0
+                wc.cbWndExtra = 0
+                wc.hInstance = hInstance
+                wc.hIcon = None
+                wc.hCursor = None
+                wc.hbrBackground = None
+                wc.lpszMenuName = None
+                wc.lpszClassName = f"PasteMateHotkey_{id(self)}"
                 
-                class_atom = win32gui.RegisterClass(wc)
+                # 注册窗口类
+                class_atom = user32.RegisterClassW(ctypes.byref(wc))
                 
+                if not class_atom:
+                    logging.error("Failed to register window class")
+                    return
+                    
                 # 创建窗口
-                self.hwnd = win32gui.CreateWindow(
-                    class_atom,
-                    "PasteMate Hotkey Listener",
-                    0,
-                    0, 0, 0, 0,
-                    0, 0, wc.hInstance, None
+                self.hwnd = user32.CreateWindowExW(
+                    0,                          # dwExStyle
+                    wc.lpszClassName,           # lpClassName
+                    "PasteMateHotkeyWindow",    # lpWindowName
+                    0,                          # dwStyle
+                    0, 0, 0, 0,                 # x, y, nWidth, nHeight
+                    None,                       # hWndParent
+                    None,                       # hMenu
+                    hInstance,                  # hInstance
+                    None                        # lpParam
                 )
                 
-                # 注册快捷键 - 注意：RegisterHotKey 在 win32gui 模块中
-                success = win32gui.RegisterHotKey(
+                if not self.hwnd:
+                    logging.error("Failed to create window")
+                    return
+                    
+                # 注册快捷键
+                # 添加 MOD_NOREPEAT 防止重复触发
+                success = user32.RegisterHotKey(
                     self.hwnd,
                     self.hotkey_id,
-                    modifiers | win32con.MOD_NOREPEAT,  # 防止重复触发
+                    modifiers | MOD_NOREPEAT,
                     vk
                 )
                 
                 if not success:
-                    logging.error(f"Failed to register hotkey with Windows API")
+                    error_code = kernel32.GetLastError()
+                    logging.error(f"Failed to register hotkey. Error code: {error_code}")
+                    logging.error("The hotkey might be already in use by another application.")
                     return
-                
-                logging.info("Hotkey listener thread started, entering message loop")
+                    
+                logging.info("Hotkey registered successfully, entering message loop")
                 
                 # 消息循环
+                msg = wintypes.MSG()
                 while self.is_listening:
-                    # 等待消息，带超时以便检查退出标志
-                    msg = win32gui.PeekMessage(None, 0, 0, win32con.PM_REMOVE)
-                    if msg:
-                        win32gui.TranslateMessage(msg)
-                        win32gui.DispatchMessage(msg)
+                    # 检查消息
+                    ret = user32.PeekMessageW(
+                        ctypes.byref(msg),
+                        self.hwnd,
+                        0, 0,
+                        PM_REMOVE
+                    )
+                    
+                    if ret:
+                        user32.TranslateMessage(ctypes.byref(msg))
+                        user32.DispatchMessageW(ctypes.byref(msg))
                     else:
-                        # 没有消息时短暂休眠，避免CPU占用过高
+                        # 没有消息时短暂休眠
                         import time
                         time.sleep(0.01)
                         
@@ -155,8 +331,9 @@ class HotkeyManager:
                 # 清理
                 try:
                     if self.hwnd:
-                        win32gui.UnregisterHotKey(self.hwnd, self.hotkey_id)
-                        win32gui.DestroyWindow(self.hwnd)
+                        user32.UnregisterHotKey(self.hwnd, self.hotkey_id)
+                        user32.DestroyWindow(self.hwnd)
+                        self.hwnd = None
                 except:
                     pass
                     
@@ -228,9 +405,6 @@ class HotkeyManager:
         """
         获取键的虚拟键码
         
-        VkKeyScan 函数可以将字符转换为虚拟键码
-        对于特殊键，我们需要手动映射
-        
         Args:
             key: 键名字符串
             
@@ -239,68 +413,16 @@ class HotkeyManager:
         """
         key_lower = key.lower()
         
-        # 特殊键映射
-        special_keys = {
-            'backspace': win32con.VK_BACK,
-            'tab': win32con.VK_TAB,
-            'enter': win32con.VK_RETURN,
-            'return': win32con.VK_RETURN,
-            'shift': win32con.VK_SHIFT,
-            'ctrl': win32con.VK_CONTROL,
-            'control': win32con.VK_CONTROL,
-            'alt': win32con.VK_MENU,
-            'pause': win32con.VK_PAUSE,
-            'capslock': win32con.VK_CAPITAL,
-            'escape': win32con.VK_ESCAPE,
-            'esc': win32con.VK_ESCAPE,
-            'space': win32con.VK_SPACE,
-            'pageup': win32con.VK_PRIOR,
-            'pagedown': win32con.VK_NEXT,
-            'end': win32con.VK_END,
-            'home': win32con.VK_HOME,
-            'left': win32con.VK_LEFT,
-            'up': win32con.VK_UP,
-            'right': win32con.VK_RIGHT,
-            'down': win32con.VK_DOWN,
-            'printscreen': win32con.VK_SNAPSHOT,
-            'insert': win32con.VK_INSERT,
-            'delete': win32con.VK_DELETE,
-            'del': win32con.VK_DELETE,
-            'f1': win32con.VK_F1,
-            'f2': win32con.VK_F2,
-            'f3': win32con.VK_F3,
-            'f4': win32con.VK_F4,
-            'f5': win32con.VK_F5,
-            'f6': win32con.VK_F6,
-            'f7': win32con.VK_F7,
-            'f8': win32con.VK_F8,
-            'f9': win32con.VK_F9,
-            'f10': win32con.VK_F10,
-            'f11': win32con.VK_F11,
-            'f12': win32con.VK_F12,
-            'numlock': win32con.VK_NUMLOCK,
-            'scrolllock': win32con.VK_SCROLL,
-        }
-        
-        if key_lower in special_keys:
-            return special_keys[key_lower]
+        # 检查特殊键
+        if key_lower in self.SPECIAL_KEYS:
+            return self.SPECIAL_KEYS[key_lower]
             
-        # 对于字母和数字，使用 VkKeyScan
+        # 对于字母和数字
         if len(key) == 1:
-            try:
-                # 使用 VkKeyScan 将字符转换为虚拟键码
-                result = win32api.VkKeyScan(key)
-                if result != -1:
-                    # 低字节是虚拟键码
-                    return result & 0xFF
-            except:
-                pass
-                
-            # 备用方法：对于大写字母
+            # 字母：返回大写字母的ASCII码
             if key.isalpha():
                 return ord(key.upper())
-                
-            # 对于数字
+            # 数字
             if key.isdigit():
                 return ord(key)
                 
