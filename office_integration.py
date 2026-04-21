@@ -8,9 +8,43 @@ Office集成模块 - 简化版
 import win32clipboard
 import win32con
 import win32api
+import win32gui
 import logging
 import time
 import struct
+import ctypes
+from ctypes import wintypes
+
+
+user32 = ctypes.windll.user32
+kernel32 = ctypes.windll.kernel32
+
+try:
+    wintypes.HWND
+except AttributeError:
+    wintypes.HWND = wintypes.HANDLE
+
+try:
+    wintypes.LPINPUT
+except AttributeError:
+    class INPUT(ctypes.Structure):
+        _fields_ = [
+            ("type", wintypes.DWORD),
+            ("wScan", wintypes.WORD),
+            ("wVk", wintypes.WORD),
+            ("dwFlags", wintypes.DWORD),
+            ("time", wintypes.DWORD),
+            ("dwExtraInfo", ctypes.POINTER(wintypes.ULONG)),
+        ]
+    wintypes.LPINPUT = ctypes.POINTER(INPUT)
+
+INPUT_KEYBOARD = 1
+KEYEVENTF_KEYUP = 0x0002
+KEYEVENTF_SCANCODE = 0x0008
+KEYEVENTF_UNICODE = 0x0004
+
+VK_CONTROL = 0x11
+VK_V = 0x56
 
 
 class OfficeIntegration:
@@ -18,7 +52,16 @@ class OfficeIntegration:
     
     def __init__(self):
         """初始化Office集成"""
-        pass
+        self._target_hwnd = None
+        
+    def set_target_window(self, hwnd):
+        """
+        设置目标窗口句柄
+        
+        Args:
+            hwnd: 目标窗口句柄
+        """
+        self._target_hwnd = hwnd
         
     def paste_to_office(self, processed_content, window_type):
         """
@@ -34,27 +77,33 @@ class OfficeIntegration:
         try:
             logging.info(f"Pasting to {window_type}")
             
-            # 检查是否需要HTML粘贴
+            current_hwnd = win32gui.GetForegroundWindow()
+            logging.info(f"Current foreground window: {current_hwnd}")
+            
+            if self._target_hwnd and self._target_hwnd != current_hwnd:
+                logging.info(f"Restoring target window: {self._target_hwnd}")
+                try:
+                    win32gui.SetForegroundWindow(self._target_hwnd)
+                    time.sleep(0.1)
+                except Exception as e:
+                    logging.warning(f"Failed to set foreground window: {e}")
+            
             needs_html = processed_content.get('needs_html_paste', False)
             html_content = processed_content.get('html')
             text_content = processed_content.get('text', '')
             
             if needs_html and html_content:
-                # 设置HTML格式的剪贴板
                 success = self._set_clipboard_with_html(text_content, html_content)
             else:
-                # 只设置文本
                 success = self._set_clipboard_text(text_content)
                 
             if not success:
                 logging.error("Failed to set clipboard data")
                 return False
                 
-            # 等待剪贴板同步
-            time.sleep(0.1)
+            time.sleep(0.15)
             
-            # 发送Ctrl+V粘贴
-            self._send_paste_keystroke()
+            self._send_paste_keystroke_advanced(window_type)
             
             logging.info("Paste operation completed")
             return True
@@ -297,29 +346,150 @@ EndFragment:{end_frag:010d}
             traceback.print_exc()
             return None
             
-    def _send_paste_keystroke(self):
-        """发送Ctrl+V粘贴命令"""
+    def _send_paste_keystroke_advanced(self, window_type='word'):
+        """
+        发送Ctrl+V粘贴命令（高级版本）
+        使用 SendInput API，更可靠
+        
+        Args:
+            window_type: 窗口类型 ('word', 'wps', 'excel')
+        """
         try:
-            # 等待一小段时间
+            logging.info(f"Sending paste keystroke using SendInput for {window_type}")
+            
+            if window_type == 'wps':
+                self._send_paste_keystroke_wps()
+            else:
+                self._send_paste_keystroke_sendinput()
+                
+        except Exception as e:
+            logging.error(f"Error sending advanced paste keystroke: {e}")
+            logging.info("Falling back to keybd_event method")
+            self._send_paste_keystroke()
+    
+    def _send_paste_keystroke_sendinput(self):
+        """使用 SendInput API 发送 Ctrl+V"""
+        try:
+            class KEYBDINPUT(ctypes.Structure):
+                _fields_ = [
+                    ("wVk", wintypes.WORD),
+                    ("wScan", wintypes.WORD),
+                    ("dwFlags", wintypes.DWORD),
+                    ("time", wintypes.DWORD),
+                    ("dwExtraInfo", ctypes.POINTER(wintypes.ULONG)),
+                ]
+            
+            class INPUT(ctypes.Structure):
+                _fields_ = [
+                    ("type", wintypes.DWORD),
+                    ("ki", KEYBDINPUT),
+                ]
+            
+            inputs = []
+            
+            inputs.append(INPUT(
+                type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(
+                    wVk=VK_CONTROL,
+                    wScan=0,
+                    dwFlags=0,
+                    time=0,
+                    dwExtraInfo=None
+                )
+            ))
+            
+            inputs.append(INPUT(
+                type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(
+                    wVk=VK_V,
+                    wScan=0,
+                    dwFlags=0,
+                    time=0,
+                    dwExtraInfo=None
+                )
+            ))
+            
+            inputs.append(INPUT(
+                type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(
+                    wVk=VK_V,
+                    wScan=0,
+                    dwFlags=KEYEVENTF_KEYUP,
+                    time=0,
+                    dwExtraInfo=None
+                )
+            ))
+            
+            inputs.append(INPUT(
+                type=INPUT_KEYBOARD,
+                ki=KEYBDINPUT(
+                    wVk=VK_CONTROL,
+                    wScan=0,
+                    dwFlags=KEYEVENTF_KEYUP,
+                    time=0,
+                    dwExtraInfo=None
+                )
+            ))
+            
+            INPUT_ARRAY = INPUT * len(inputs)
+            input_array = INPUT_ARRAY(*inputs)
+            
+            result = user32.SendInput(
+                len(inputs),
+                ctypes.byref(input_array),
+                ctypes.sizeof(INPUT)
+            )
+            
+            if result != len(inputs):
+                logging.warning(f"SendInput only sent {result} of {len(inputs)} inputs")
+            else:
+                logging.info("SendInput successful")
+                
+        except Exception as e:
+            logging.error(f"Error in _send_paste_keystroke_sendinput: {e}")
+            raise
+    
+    def _send_paste_keystroke_wps(self):
+        """为 WPS 发送粘贴命令（可能需要特殊处理）"""
+        try:
+            logging.info("Using WPS-specific paste method")
+            
+            time.sleep(0.1)
+            
+            win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
+            time.sleep(0.08)
+            
+            win32api.keybd_event(ord('V'), 0, 0, 0)
+            time.sleep(0.08)
+            
+            win32api.keybd_event(ord('V'), 0, win32con.KEYEVENTF_KEYUP, 0)
+            time.sleep(0.08)
+            
+            win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
+            
+            logging.info("WPS paste keystroke sent")
+            
+        except Exception as e:
+            logging.error(f"Error in _send_paste_keystroke_wps: {e}")
+            self._send_paste_keystroke_sendinput()
+    
+    def _send_paste_keystroke(self):
+        """发送Ctrl+V粘贴命令（旧版方法，作为备用）"""
+        try:
             time.sleep(0.05)
             
-            # 使用keybd_event模拟按键
-            # 按下Ctrl
             win32api.keybd_event(win32con.VK_CONTROL, 0, 0, 0)
             time.sleep(0.05)
             
-            # 按下V
             win32api.keybd_event(ord('V'), 0, 0, 0)
             time.sleep(0.05)
             
-            # 释放V
             win32api.keybd_event(ord('V'), 0, win32con.KEYEVENTF_KEYUP, 0)
             time.sleep(0.05)
             
-            # 释放Ctrl
             win32api.keybd_event(win32con.VK_CONTROL, 0, win32con.KEYEVENTF_KEYUP, 0)
             
-            logging.info("Sent Ctrl+V keystroke")
+            logging.info("Sent Ctrl+V keystroke (legacy method)")
             
         except Exception as e:
             logging.error(f"Error sending paste keystroke: {e}")

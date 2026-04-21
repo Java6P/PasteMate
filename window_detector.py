@@ -23,9 +23,29 @@ class WindowDetector:
             'class_names': ['OpusApp']
         },
         'wps': {
-            'process_names': ['WPS.EXE', 'wps.exe', 'WPSWP.EXE', 'wpswp.exe'],
-            'window_titles': ['WPS文字', '- WPS文字'],
-            'class_names': ['WPSWP']
+            'process_names': [
+                'WPS.EXE', 'wps.exe', 
+                'WPSWP.EXE', 'wpswp.exe',
+                'WPSOffice.exe', 'wpsoffice.exe',
+                'WPS.exe', 'Wps.exe',
+                'et.exe', 'ET.EXE',
+                'wpp.exe', 'WPP.EXE'
+            ],
+            'window_titles': [
+                'WPS文字', '- WPS文字',
+                'WPS Office', 'WPS',
+                'WPS表格', '- WPS表格',
+                'WPS演示', '- WPS演示',
+                'et.exe', 'wpp.exe'
+            ],
+            'class_names': [
+                'WPSWP', 
+                'AfxFrameOrView',
+                'AfxFrameOrView140su',
+                'AfxFrameOrView140',
+                '#32770',
+                'WPS'
+            ]
         },
         'excel': {
             'process_names': ['EXCEL.EXE', 'excel.exe'],
@@ -87,21 +107,20 @@ class WindowDetector:
         Returns:
             窗口类型字符串或 None
         """
-        # 遍历所有窗口类型进行匹配
         for window_type, features in self.WINDOW_TYPES.items():
-            # 检查进程名
             if self._match_process_name(process_name, features['process_names']):
+                logging.info(f"Window type '{window_type}' detected by process name: '{process_name}'")
                 return window_type
                 
-            # 检查窗口类名
             if self._match_class_name(window_class, features['class_names']):
+                logging.info(f"Window type '{window_type}' detected by class name: '{window_class}'")
                 return window_type
                 
-            # 检查窗口标题
             if self._match_window_title(window_title, features['window_titles']):
+                logging.info(f"Window type '{window_type}' detected by window title: '{window_title}'")
                 return window_type
                 
-        # 没有匹配到任何已知类型
+        logging.warning(f"No window type detected for: title='{window_title}', class='{window_class}', process='{process_name}'")
         return None
         
     def _match_process_name(self, process_name, target_names):
@@ -117,7 +136,12 @@ class WindowDetector:
         """
         process_name_lower = process_name.lower()
         for target in target_names:
-            if target.lower() == process_name_lower:
+            target_lower = target.lower()
+            if target_lower == process_name_lower:
+                return True
+            if target_lower in process_name_lower:
+                return True
+            if process_name_lower in target_lower:
                 return True
         return False
         
@@ -134,10 +158,12 @@ class WindowDetector:
         """
         window_class_lower = window_class.lower()
         for target in target_classes:
-            if target.lower() == window_class_lower:
+            target_lower = target.lower()
+            if target_lower == window_class_lower:
                 return True
-            # 部分匹配
-            if target.lower() in window_class_lower:
+            if target_lower in window_class_lower:
+                return True
+            if window_class_lower in target_lower:
                 return True
         return False
         
@@ -154,7 +180,10 @@ class WindowDetector:
         """
         window_title_lower = window_title.lower()
         for target in target_titles:
-            if target.lower() in window_title_lower:
+            target_lower = target.lower()
+            if target_lower in window_title_lower:
+                return True
+            if window_title_lower and window_title_lower in target_lower:
                 return True
         return False
         

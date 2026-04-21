@@ -61,11 +61,19 @@ class PasteMateApp:
     def paste_content(self):
         """执行粘贴操作"""
         try:
+            import win32gui
+            import logging
+            
+            current_hwnd = win32gui.GetForegroundWindow()
+            logging.info(f"Foreground window before paste: {current_hwnd}")
+            
             # 1. 检测当前活动窗口
             window_type = self.window_detector.detect_current_window()
             if window_type is None:
                 self._show_notification("未检测到Office窗口", "请确保Word、WPS或Excel窗口处于活动状态")
                 return
+            
+            self.office_integration.set_target_window(current_hwnd)
                 
             # 2. 获取剪贴板内容
             clipboard_data = self.clipboard_manager.get_clipboard_data()
@@ -94,6 +102,8 @@ class PasteMateApp:
         except Exception as e:
             self._show_notification("错误", f"发生错误: {str(e)}")
             print(f"Error in paste_content: {e}")
+            import traceback
+            traceback.print_exc()
             
     def toggle_plain_text_mode(self, enabled):
         """切换纯文本模式"""
