@@ -6,16 +6,31 @@
 
 import sys
 import io
+import time
 
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 
 print("=" * 60)
 print("WPS 窗口检测诊断工具")
 print("=" * 60)
-print("请确保 WPS 文字窗口处于活动状态，然后按 Enter 键继续...")
-input()
+print("")
+print("使用方法:")
+print("1. 打开 WPS 文字/表格/演示")
+print("2. 确保 WPS 窗口是打开的（可以不是活动窗口）")
+print("3. 按 Enter 键开始诊断")
+print("4. 在接下来的 5 秒内，切换到 WPS 窗口")
+print("")
+print("=" * 60)
+input("按 Enter 键开始诊断...")
 
-print("\n正在检测当前活动窗口...")
+print("")
+print("请在 5 秒内切换到 WPS 窗口...")
+for i in range(5, 0, -1):
+    print(f"  {i} 秒...")
+    time.sleep(1)
+
+print("")
+print("正在检测当前活动窗口...")
 
 try:
     import win32gui
@@ -41,7 +56,8 @@ try:
         process_name = ""
         process_path = ""
     
-    print("\n当前活动窗口信息:")
+    print("")
+    print("当前活动窗口信息:")
     print(f"  窗口句柄: {hwnd}")
     print(f"  窗口标题: '{window_title}'")
     print(f"  窗口类名: '{window_class}'")
@@ -49,57 +65,136 @@ try:
     print(f"  进程名: '{process_name}'")
     print(f"  进程路径: '{process_path}'")
     
-    print("\n" + "=" * 60)
+    print("")
+    print("=" * 60)
     print("当前配置的 WPS 识别规则:")
     print("=" * 60)
-    print("  进程名列表: ['WPS.EXE', 'wps.exe', 'WPSWP.EXE', 'wpswp.exe']")
-    print("  窗口标题列表: ['WPS文字', '- WPS文字']")
-    print("  窗口类名列表: ['WPSWP']")
+    print("  进程名列表:")
+    print("    - WPS.EXE, wps.exe")
+    print("    - WPSWP.EXE, wpswp.exe")
+    print("    - WPSOffice.exe, wpsoffice.exe")
+    print("    - et.exe, ET.EXE (WPS表格)")
+    print("    - wpp.exe, WPP.EXE (WPS演示)")
+    print("")
+    print("  窗口类名列表:")
+    print("    - WPSWP")
+    print("    - AfxFrameOrView")
+    print("    - AfxFrameOrView140su")
+    print("    - AfxFrameOrView140")
+    print("    - #32770")
+    print("    - WPS")
+    print("")
+    print("  窗口标题列表:")
+    print("    - WPS文字")
+    print("    - WPS Office")
+    print("    - WPS")
+    print("    - WPS表格")
+    print("    - WPS演示")
     
-    print("\n" + "=" * 60)
+    print("")
+    print("=" * 60)
     print("检测结果分析:")
     print("=" * 60)
     
     matched = False
+    match_reasons = []
     
-    process_names = ['WPS.EXE', 'wps.exe', 'WPSWP.EXE', 'wpswp.exe']
-    if process_name.lower() in [p.lower() for p in process_names]:
-        print("  ✓ 进程名匹配成功!")
-        matched = True
-    else:
-        print(f"  ✗ 进程名不匹配 (当前: {process_name})")
-        print(f"    提示: 可能需要添加新的进程名到识别规则中")
+    process_names = [
+        'WPS.EXE', 'wps.exe', 
+        'WPSWP.EXE', 'wpswp.exe',
+        'WPSOffice.exe', 'wpsoffice.exe',
+        'WPS.exe', 'Wps.exe',
+        'et.exe', 'ET.EXE',
+        'wpp.exe', 'WPP.EXE'
+    ]
     
-    class_names = ['WPSWP']
+    process_name_lower = process_name.lower()
+    for target in process_names:
+        target_lower = target.lower()
+        if target_lower == process_name_lower:
+            print(f"  [匹配成功] 进程名匹配: '{process_name}'")
+            matched = True
+            match_reasons.append(f"进程名匹配: {process_name}")
+            break
+        if target_lower in process_name_lower:
+            print(f"  [匹配成功] 进程名部分匹配: '{process_name}' 包含 '{target_lower}'")
+            matched = True
+            match_reasons.append(f"进程名部分匹配: {process_name}")
+            break
+    
+    class_names = [
+        'WPSWP', 
+        'AfxFrameOrView',
+        'AfxFrameOrView140su',
+        'AfxFrameOrView140',
+        '#32770',
+        'WPS'
+    ]
+    
     window_class_lower = window_class.lower()
-    class_match = any(c.lower() in window_class_lower for c in class_names)
-    if class_match:
-        print("  ✓ 窗口类名匹配成功!")
-        matched = True
-    else:
-        print(f"  ✗ 窗口类名不匹配 (当前: {window_class})")
-        print(f"    提示: 可能需要添加新的窗口类名到识别规则中")
+    for target in class_names:
+        target_lower = target.lower()
+        if target_lower == window_class_lower:
+            print(f"  [匹配成功] 窗口类名匹配: '{window_class}'")
+            matched = True
+            match_reasons.append(f"窗口类名匹配: {window_class}")
+            break
+        if target_lower in window_class_lower:
+            print(f"  [匹配成功] 窗口类名部分匹配: '{window_class}' 包含 '{target_lower}'")
+            matched = True
+            match_reasons.append(f"窗口类名部分匹配: {window_class}")
+            break
     
-    window_titles = ['WPS文字', '- WPS文字']
-    title_match = any(t.lower() in window_title.lower() for t in window_titles)
-    if title_match:
-        print("  ✓ 窗口标题匹配成功!")
-        matched = True
-    else:
-        print(f"  ✗ 窗口标题不匹配 (当前: {window_title})")
-        print(f"    提示: 可能需要添加新的窗口标题到识别规则中")
+    window_titles = [
+        'WPS文字', 
+        'WPS Office',
+        'WPS',
+        'WPS表格',
+        'WPS演示'
+    ]
+    
+    window_title_lower = window_title.lower()
+    for target in window_titles:
+        target_lower = target.lower()
+        if target_lower in window_title_lower:
+            print(f"  [匹配成功] 窗口标题部分匹配: '{window_title}' 包含 '{target_lower}'")
+            matched = True
+            match_reasons.append(f"窗口标题部分匹配: {window_title}")
+            break
     
     if matched:
-        print("\n✓ 恭喜! 当前窗口可以被识别为 WPS 窗口")
+        print("")
+        print("=" * 60)
+        print("结论: 当前窗口可以被识别为 WPS 窗口")
+        print("=" * 60)
+        print("")
+        print("匹配原因:")
+        for reason in match_reasons:
+            print(f"  - {reason}")
+        print("")
+        print("如果仍然无法粘贴，请检查:")
+        print("1. 确保 WPS 窗口是活动窗口")
+        print("2. 确保快捷键没有被其他程序占用")
+        print("3. 查看控制台是否有错误信息")
     else:
-        print("\n✗ 当前窗口无法被识别为 WPS 窗口")
-        print("\n请将以上信息反馈给开发者，以便修复 WPS 识别问题。")
-        print("\n可能的解决方案:")
-        print("1. 将新的进程名添加到识别规则中")
-        print("2. 将新的窗口类名添加到识别规则中")
-        print("3. 将新的窗口标题添加到识别规则中")
+        print("")
+        print("=" * 60)
+        print("结论: 当前窗口无法被识别为 WPS 窗口")
+        print("=" * 60)
+        print("")
+        print("可能的解决方案:")
+        print("")
+        print("1. 如果这确实是 WPS 窗口，请将以下信息反馈给开发者:")
+        print(f"   进程名: {process_name}")
+        print(f"   窗口类名: {window_class}")
+        print(f"   窗口标题: {window_title}")
+        print("")
+        print("2. 开发者可以将这些信息添加到识别规则中")
+        print("")
+        print("3. 请确保你在 5 秒倒计时结束时确实切换到了 WPS 窗口")
     
-    print("\n" + "=" * 60)
+    print("")
+    print("=" * 60)
     print("诊断完成")
     print("=" * 60)
     
