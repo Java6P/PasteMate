@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-内容处理器 - 简化版
-处理剪贴板内容的解析、转换和格式化
-采用更简单可靠的方法：直接转换为HTML
+内容处理器 - 修复版
+解决以下问题：
+1. 公式重复出现
+2. 公式有很多换行
+3. 表格有很多空行
 """
 
 import re
@@ -45,21 +47,17 @@ class ContentProcessor:
         """
         logging.info(f"Processing content for {window_type}, plain_text_mode={plain_text_mode}")
         
-        # 纯文本模式：直接返回纯文本
         if plain_text_mode:
             return self._process_plain_text(clipboard_data)
             
-        # 检测内容类型
         content_type = self._detect_content_type(clipboard_data)
         logging.info(f"Detected content type: {content_type}")
         
-        # 根据内容类型进行处理
         if content_type == 'html':
             return self._process_html(clipboard_data, window_type)
         elif content_type == 'markdown':
             return self._process_markdown(clipboard_data, window_type)
         else:
-            # 默认处理纯文本
             return self._process_plain_text(clipboard_data)
             
     def _detect_content_type(self, clipboard_data):
@@ -72,18 +70,14 @@ class ContentProcessor:
         Returns:
             'html', 'markdown', 或 'text'
         """
-        # 检查是否有HTML格式
         if 'html' in clipboard_data and clipboard_data['html']:
             html_content = clipboard_data['html']
-            # 检查是否有明显的HTML结构
             if '<pre' in html_content or '<code' in html_content or '<table' in html_content:
                 return 'html'
                 
-        # 检查是否有Markdown特征
         if 'text' in clipboard_data and clipboard_data['text']:
             text = clipboard_data['text']
             
-            # 检查Markdown特征
             markdown_patterns = [
                 (r'```[\w+]*\n', 'code block'),
                 (r'^\|.+\|\n\|[-: ]+\|', 'table'),
@@ -95,7 +89,6 @@ class ContentProcessor:
                 if re.search(pattern, text, re.MULTILINE):
                     return 'markdown'
                     
-        # 默认返回text
         return 'text'
         
     def _process_plain_text(self, clipboard_data):
@@ -110,10 +103,7 @@ class ContentProcessor:
         """
         text = clipboard_data.get('text', '')
         
-        # 清理多余的空行
         text = re.sub(r'\n{3,}', '\n\n', text)
-        
-        # 清理行尾空格
         text = re.sub(r' +\n', '\n', text)
         
         return {
@@ -125,6 +115,15 @@ class ContentProcessor:
     def _process_markdown(self, clipboard_data, window_type):
         """
         处理Markdown内容
+        修复了 nl2br 导致的表格和公式问题
+        
+        处理流程：
+        1. 保护代码块 - 防止公式转换时破坏代码块中的 $
+        2. 转换公式 - 将 LaTeX 转换为 MathML
+        3. 恢复代码块 - 公式转换完成
+        4. 转换 Markdown - 使用 tables 扩展（不使用 nl2br）
+        5. 恢复 MathML - 确保 MathML 不被转义
+        6. 格式化输出
         
         Args:
             clipboard_data: 剪贴板数据
@@ -139,6 +138,7 @@ class ContentProcessor:
         convert_formulas = self.settings.get('convert_formulas', True)
         
         protected_code_blocks = []
+        
         text = self._protect_code_blocks(text, protected_code_blocks)
         
         if convert_formulas:
@@ -153,11 +153,10 @@ class ContentProcessor:
         html = markdown.markdown(
             text,
             extensions=[
-                'extra',           # 额外功能
-                'tables',          # 表格支持
-                'codehilite',      # 代码高亮
-                'toc',             # 目录
-                'nl2br',           # 换行转<br>
+                'extra',
+                'tables',
+                'codehilite',
+                'toc',
             ]
         )
         
@@ -166,7 +165,7 @@ class ContentProcessor:
         
         if window_type in ['word', 'wps']:
             html = self._format_html_for_word(html)
-        else:  # excel
+        else:
             html = self._format_html_for_excel(html)
             
         return {
@@ -191,7 +190,7 @@ class ContentProcessor:
         def replace_code_block(match):
             language = match.group(1)
             code_content = match.group(2)
-            placeholder = f'__CODE_BLOCK_{len(protected_blocks)}__'
+            placeholder = f'__PROTECTED_CODE_{len(protected_blocks)}__'
             protected_blocks.append({
                 'language': language,
                 'content': code_content,
@@ -213,7 +212,7 @@ class ContentProcessor:
             恢复后的文本
         """
         for i, block in enumerate(protected_blocks):
-            placeholder = f'__CODE_BLOCK_{i}__'
+            placeholder = f'__PROTECTED_CODE_{i}__'
             text = text.replace(placeholder, block['original'])
         return text
     
@@ -249,16 +248,28 @@ class ContentProcessor:
         Returns:
             处理后的HTML
         """
+        math_placeholders = []
+        
+        def replace_math(match):
+            placeholder = f'__MATH_PLACEHOLDER_{len(math_placeholders)}__'
+            math_placeholders.append(match.group(0))
+            return placeholder
+        
+        html = re.sub(r'<math[^>]*>[\s\S]*?</math>', replace_math, html)
+        
         soup = BeautifulSoup(html, 'html.parser')
+        html = str(soup)
         
-        for math_elem in soup.find_all('math'):
-            pass
+        for i, math_content in enumerate(math_placeholders):
+            placeholder = f'__MATH_PLACEHOLDER_{i}__'
+            html = html.replace(placeholder, math_content)
         
-        return str(soup)
+        return html
         
     def _process_html(self, clipboard_data, window_type):
         """
         处理HTML内容
+        修复公式重复出现的问题
         
         Args:
             clipboard_data: 剪贴板数据
@@ -270,14 +281,11 @@ class ContentProcessor:
         html = clipboard_data.get('html', '')
         text = clipboard_data.get('text', '')
         
-        # 简单清理HTML
         soup = BeautifulSoup(html, 'html.parser')
         
-        # 处理代码块
         for pre in soup.find_all('pre'):
             code_text = pre.get_text()
             
-            # 尝试检测语言
             language = 'text'
             code_elem = pre.find('code')
             if code_elem:
@@ -287,17 +295,13 @@ class ContentProcessor:
                         language = cls[len('language-'):]
                         break
                         
-            # 重新高亮代码
             highlighted = self._highlight_code(code_text, language)
             
-            # 替换
             new_pre = BeautifulSoup(highlighted, 'html.parser')
             pre.replace_with(new_pre)
             
-        # 转换回字符串
         processed_html = str(soup)
         
-        # 格式化
         if window_type in ['word', 'wps']:
             processed_html = self._format_html_for_word(processed_html)
         else:
@@ -308,31 +312,6 @@ class ContentProcessor:
             'html': processed_html,
             'needs_html_paste': True
         }
-        
-    def _highlight_code_blocks(self, text):
-        """
-        高亮Markdown中的代码块
-        
-        Args:
-            text: Markdown文本
-            
-        Returns:
-            处理后的文本（代码块替换为HTML）
-        """
-        # 代码块模式
-        pattern = re.compile(r'```([\w+]*)\n([\s\S]*?)```')
-        
-        def replace_code_block(match):
-            language = match.group(1).strip() or 'text'
-            code_content = match.group(2)
-            
-            # 高亮代码
-            highlighted = self._highlight_code(code_content, language)
-            
-            # 返回HTML（包装在特殊标记中，markdown转换时会保留）
-            return f'\n<div class="code-block-wrapper">\n{highlighted}\n</div>\n'
-            
-        return pattern.sub(replace_code_block, text)
         
     def _highlight_code(self, code, language):
         """
@@ -348,15 +327,13 @@ class ContentProcessor:
         try:
             lexer = get_lexer_by_name(language, stripall=True)
         except:
-            # 如果语言不识别，使用默认的文本lexer
             from pygments.lexers import TextLexer
             lexer = TextLexer()
             
-        # 创建HTML格式化器，使用内联样式（适合Word）
         formatter = HtmlFormatter(
             style='default',
-            noclasses=True,  # 使用内联样式
-            linenos=False,   # 不显示行号
+            noclasses=True,
+            linenos=False,
             prestyles='font-family: Consolas, Monaco, "Courier New", monospace; font-size: 10pt; line-height: 1.4; background-color: #fafafa; border: 1px solid #e0e0e0; padding: 10px; margin: 10px 0; white-space: pre-wrap; word-wrap: break-word;'
         )
         
@@ -374,9 +351,6 @@ class ContentProcessor:
         Returns:
             格式化后的HTML
         """
-        # Word友好的HTML格式
-        # 使用内联样式，确保Word能正确识别
-        
         formatted = f'''<!DOCTYPE html>
 <html xmlns:o="urn:schemas-microsoft-com:office:office"
       xmlns:w="urn:schemas-microsoft-com:office:word"
@@ -393,7 +367,6 @@ class ContentProcessor:
 </xml>
 <![endif]-->
 <style>
-/* Word特定样式 */
 body {{
     font-family: 'Microsoft YaHei', 'SimSun', Arial, sans-serif;
     font-size: 11pt;
@@ -428,7 +401,6 @@ li {{
     padding: 0;
 }}
 
-/* 表格样式 */
 table {{
     border-collapse: collapse;
     width: 100%;
@@ -450,7 +422,6 @@ th {{
     font-weight: bold;
 }}
 
-/* 行内代码 */
 code {{
     font-family: Consolas, Monaco, "Courier New", monospace;
     background-color: #f5f5f5;
@@ -459,7 +430,6 @@ code {{
     font-size: 95%;
 }}
 
-/* 引用样式 */
 blockquote {{
     border-left: 4px solid #ddd;
     margin: 10px 0;
@@ -467,18 +437,15 @@ blockquote {{
     color: #666;
 }}
 
-/* 公式样式 */
 .math {{
     font-family: 'Cambria Math', serif;
 }}
 
-/* 链接样式 */
 a {{
     color: #0066cc;
     text-decoration: underline;
 }}
 
-/* 分隔线 */
 hr {{
     border: none;
     border-top: 1px solid #ccc;
@@ -503,7 +470,6 @@ hr {{
         Returns:
             格式化后的HTML
         """
-        # Excel对HTML的支持更简单
         formatted = f'''<html>
 <head>
 <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
