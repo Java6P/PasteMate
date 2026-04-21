@@ -31,6 +31,10 @@ class PasteMateApp:
         # 初始化配置管理器
         self.config = ConfigManager()
         
+        # 状态标志 - 必须在创建TrayManager之前初始化
+        self.is_running = True
+        self.plain_text_mode = self.config.get('plain_text_mode', False)
+        
         # 初始化各个模块
         self.tray_manager = TrayManager(self)
         self.hotkey_manager = HotkeyManager(self)
@@ -38,10 +42,6 @@ class PasteMateApp:
         self.clipboard_manager = ClipboardManager()
         self.content_processor = ContentProcessor(self.config)
         self.office_integration = OfficeIntegration()
-        
-        # 状态标志
-        self.is_running = True
-        self.plain_text_mode = self.config.get('plain_text_mode', False)
         
         # 初始化UI
         self._init_ui()
