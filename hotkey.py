@@ -12,6 +12,37 @@ from threading import Thread
 from PyQt5.QtCore import QObject, pyqtSignal
 
 
+try:
+    wintypes.HCURSOR
+except AttributeError:
+    wintypes.HCURSOR = wintypes.HANDLE
+
+try:
+    wintypes.HICON
+except AttributeError:
+    wintypes.HICON = wintypes.HANDLE
+
+try:
+    wintypes.HBRUSH
+except AttributeError:
+    wintypes.HBRUSH = wintypes.HANDLE
+
+try:
+    wintypes.HMENU
+except AttributeError:
+    wintypes.HMENU = wintypes.HANDLE
+
+try:
+    wintypes.HINSTANCE
+except AttributeError:
+    wintypes.HINSTANCE = wintypes.HANDLE
+
+try:
+    wintypes.HMODULE
+except AttributeError:
+    wintypes.HMODULE = wintypes.HANDLE
+
+
 # Windows API 常量
 WM_HOTKEY = 0x0312
 MOD_ALT = 0x0001
