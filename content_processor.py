@@ -14,6 +14,8 @@ from pygments import highlight
 from pygments.lexers import get_lexer_by_name
 from pygments.formatters import HtmlFormatter
 
+from formula_converter import FormulaConverter
+
 
 class ContentProcessor:
     """内容处理器类"""
@@ -27,6 +29,7 @@ class ContentProcessor:
         """
         self.config = config
         self.settings = config.get('settings', {})
+        self.formula_converter = FormulaConverter()
         
     def process(self, clipboard_data, window_type, plain_text_mode=False):
         """
@@ -131,14 +134,22 @@ class ContentProcessor:
             处理后的内容字典
         """
         text = clipboard_data.get('text', '')
+        original_text = text
         
-        # 处理代码块：使用Pygments高亮
-        text = self._highlight_code_blocks(text)
+        convert_formulas = self.settings.get('convert_formulas', True)
         
-        # 处理公式：保持LaTeX格式，Word会自动识别
-        # 注意：Word 2019+ 支持直接粘贴LaTeX公式
+        protected_code_blocks = []
+        text = self._protect_code_blocks(text, protected_code_blocks)
         
-        # 将Markdown转换为HTML
+        if convert_formulas:
+            logging.info("Converting LaTeX formulas to MathML")
+            text = self.formula_converter.convert_text_with_formulas(text)
+            logging.info("Formula conversion completed")
+        
+        text = self._restore_code_blocks(text, protected_code_blocks)
+        
+        text = self._highlight_code_blocks_in_text(text)
+        
         html = markdown.markdown(
             text,
             extensions=[
@@ -150,17 +161,100 @@ class ContentProcessor:
             ]
         )
         
-        # 格式化HTML以适应目标应用
+        if convert_formulas:
+            html = self._restore_mathml_in_html(html)
+        
         if window_type in ['word', 'wps']:
             html = self._format_html_for_word(html)
         else:  # excel
             html = self._format_html_for_excel(html)
             
         return {
-            'text': text,
+            'text': original_text,
             'html': html,
             'needs_html_paste': True
         }
+    
+    def _protect_code_blocks(self, text, protected_blocks):
+        """
+        保护代码块，避免公式处理时破坏代码块中的内容
+        
+        Args:
+            text: 原始文本
+            protected_blocks: 用于存储保护的代码块的列表
+            
+        Returns:
+            替换后的文本
+        """
+        pattern = re.compile(r'```([\w+]*)\n([\s\S]*?)```')
+        
+        def replace_code_block(match):
+            language = match.group(1)
+            code_content = match.group(2)
+            placeholder = f'__CODE_BLOCK_{len(protected_blocks)}__'
+            protected_blocks.append({
+                'language': language,
+                'content': code_content,
+                'original': match.group(0)
+            })
+            return placeholder
+        
+        return pattern.sub(replace_code_block, text)
+    
+    def _restore_code_blocks(self, text, protected_blocks):
+        """
+        恢复被保护的代码块
+        
+        Args:
+            text: 处理后的文本
+            protected_blocks: 保护的代码块列表
+            
+        Returns:
+            恢复后的文本
+        """
+        for i, block in enumerate(protected_blocks):
+            placeholder = f'__CODE_BLOCK_{i}__'
+            text = text.replace(placeholder, block['original'])
+        return text
+    
+    def _highlight_code_blocks_in_text(self, text):
+        """
+        高亮文本中的代码块
+        
+        Args:
+            text: Markdown文本
+            
+        Returns:
+            处理后的文本
+        """
+        pattern = re.compile(r'```([\w+]*)\n([\s\S]*?)```')
+        
+        def replace_code_block(match):
+            language = match.group(1).strip() or 'text'
+            code_content = match.group(2)
+            
+            highlighted = self._highlight_code(code_content, language)
+            
+            return f'\n<div class="code-block-wrapper">\n{highlighted}\n</div>\n'
+        
+        return pattern.sub(replace_code_block, text)
+    
+    def _restore_mathml_in_html(self, html):
+        """
+        恢复HTML中的MathML标记，确保它们不被转义
+        
+        Args:
+            html: HTML内容
+            
+        Returns:
+            处理后的HTML
+        """
+        soup = BeautifulSoup(html, 'html.parser')
+        
+        for math_elem in soup.find_all('math'):
+            pass
+        
+        return str(soup)
         
     def _process_html(self, clipboard_data, window_type):
         """

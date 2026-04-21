@@ -83,8 +83,8 @@ user32.DispatchMessageW.restype = wintypes.LPARAM
 user32.PeekMessageW.argtypes = [ctypes.POINTER(wintypes.MSG), wintypes.HWND, wintypes.UINT, wintypes.UINT, wintypes.UINT]
 user32.PeekMessageW.restype = wintypes.BOOL
 
-user32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
-user32.GetModuleHandleW.restype = wintypes.HMODULE
+kernel32.GetModuleHandleW.argtypes = [wintypes.LPCWSTR]
+kernel32.GetModuleHandleW.restype = wintypes.HMODULE
 
 # WNDCLASS 结构
 class WNDCLASSW(ctypes.Structure):
@@ -237,7 +237,7 @@ class HotkeyManager:
             """消息循环函数"""
             try:
                 # 获取模块句柄
-                hInstance = user32.GetModuleHandleW(None)
+                hInstance = kernel32.GetModuleHandleW(None)
                 
                 # 定义窗口过程
                 def wndproc(hwnd, msg, wparam, lparam):
