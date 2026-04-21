@@ -163,6 +163,9 @@ class FormulaConverter:
         Returns:
             token列表
         """
+        latex = re.sub(r'\s+', ' ', latex)
+        latex = latex.strip()
+        
         tokens = []
         i = 0
         n = len(latex)
@@ -300,7 +303,6 @@ class FormulaConverter:
                 result_parts.append('<mo>&nbsp;</mo>')
                 i += 1
             elif token_type == 'newline':
-                result_parts.append('<mtext><br/></mtext>')
                 i += 1
             else:
                 i += 1
